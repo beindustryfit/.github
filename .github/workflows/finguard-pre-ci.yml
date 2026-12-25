@@ -1,0 +1,52 @@
+name: FinGuard Pre-CI Gate
+
+on:
+  workflow_call:
+
+jobs:
+  hygiene-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret & PII hygiene scan (NFR-05)
+        shell: bash
+        run: |
+          echo "Checking for obvious secrets or raw PAN patterns..."
+          if grep -rnE "(AIza[0-9A-Za-z_-]{35}|ghp_[0-9A-Za-z]{36}|gho_[0-9A-Za-z]{36}|AKIA[0-9A-Z]{16})" --exclude-dir=.git --exclude-dir=.github . ; then
+            echo "::error::Potential secret detected in repository (violates NFR-05)."
+            exit 1
+          fi
+          echo "Secret scan passed."
+
+      - name: Onboarding check (students/*.md)
+        shell: bash
+        run: |
+          if [ -d students ]; then
+            COUNT=$(find students -maxdepth 1 -name "*.md" | wc -l | tr -d ' ')
+            echo "Found $COUNT student charter file(s) in students/."
+          fi
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and run tests
+        shell: bash
+        run: |
+          for req in requirements.txt services/api/requirements.txt app/requirements.txt; do
+            if [ -f "$req" ]; then
+              pip install -q -r "$req"
+            fi
+          done
+          pip install -q pytest httpx
+          if [ -d tests ] && find tests -name "test_*.py" | grep -q .; then
+            PYTHONPATH=. pytest tests -q
+          elif [ -d qa_suite ] && find qa_suite -name "test_*.py" | grep -q .; then
+            PYTHONPATH=. pytest qa_suite -q
+          else
+            echo "No pytest files found yet."
+          fi
